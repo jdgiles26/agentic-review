@@ -149,3 +149,4 @@ class WebhookAccepted(BaseModel):
     job_id: str
     pr: int
     repo: str
+    deduplicated: bool = False  # True when an already-queued job or a redelivery was reused

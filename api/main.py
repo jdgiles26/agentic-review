@@ -14,7 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import ValidationError
 
 from agents.base import llm_available
-from api.jobs import enqueue, get_job, list_jobs, posting_enabled, start_queue, stop_queue
+from api.jobs import enqueue_once, get_job, list_jobs, posting_enabled, start_queue, stop_queue
 from graphs.review_graph import run_review
 from memory.store import get_review, list_reviews
 from schemas.models import (
@@ -162,6 +162,7 @@ async def github_webhook(
     request: Request,
     x_github_event: str | None = Header(None),
     x_hub_signature_256: str | None = Header(None),
+    x_github_delivery: str | None = Header(None),
 ):
     """Receive GitHub pull_request events and queue a background review."""
     body = await request.body()
@@ -191,13 +192,15 @@ async def github_webhook(
         raise HTTPException(status_code=400, detail="PR number missing")
 
     try:
-        job = enqueue(
+        job, created = enqueue_once(
             "github_pr_review",
             {"owner": owner, "repo": repo, "number": number, "post_comment": posting_enabled()},
+            dedupe_key=f"{full_name}#{number}",
+            delivery_id=x_github_delivery,
         )
     except RuntimeError as e:
         raise HTTPException(status_code=503, detail=str(e)) from e
-    return WebhookAccepted(job_id=job.id, pr=number, repo=full_name)
+    return WebhookAccepted(job_id=job.id, pr=number, repo=full_name, deduplicated=not created)
 
 
 @app.get("/v1/jobs/{job_id}", response_model=JobView)

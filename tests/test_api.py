@@ -250,3 +250,63 @@ def test_queue_rejects_when_full(monkeypatch):
             jobs.reset()
 
     asyncio.run(scenario())
+
+
+def test_enqueue_once_coalesces_queued_job_for_same_pr():
+    import asyncio
+
+    async def scenario():
+        jobs.reset()
+        jobs._queue = asyncio.Queue(maxsize=10)
+        try:
+            first, created1 = jobs.enqueue_once("github_pr_review", {"n": 1}, dedupe_key="acme/widgets#7")
+            second, created2 = jobs.enqueue_once("github_pr_review", {"n": 2}, dedupe_key="acme/widgets#7")
+            other, created3 = jobs.enqueue_once("github_pr_review", {"n": 3}, dedupe_key="acme/widgets#8")
+            assert (created1, created2, created3) == (True, False, True)
+            assert second.id == first.id
+            assert other.id != first.id
+            assert jobs._queue.qsize() == 2
+            # Once the first job is running, a new push needs a fresh review.
+            first.status = "running"
+            third, created4 = jobs.enqueue_once("github_pr_review", {"n": 4}, dedupe_key="acme/widgets#7")
+            assert created4 and third.id != first.id
+        finally:
+            jobs._queue = None
+            jobs.reset()
+
+    asyncio.run(scenario())
+
+
+def test_enqueue_once_dedupes_delivery_ids():
+    import asyncio
+
+    async def scenario():
+        jobs.reset()
+        jobs._queue = asyncio.Queue(maxsize=10)
+        try:
+            first, _ = jobs.enqueue_once("github_pr_review", {}, delivery_id="d-1")
+            first.status = "completed"
+            again, created = jobs.enqueue_once("github_pr_review", {}, delivery_id="d-1")
+            assert not created and again.id == first.id
+            assert jobs._queue.qsize() == 1
+        finally:
+            jobs._queue = None
+            jobs.reset()
+
+    asyncio.run(scenario())
+
+
+def test_webhook_redelivery_returns_same_job(client, monkeypatch, fake_github):
+    monkeypatch.setenv("GITHUB_WEBHOOK_SECRET", "s3cret")
+    body = json.dumps(PR_EVENT).encode()
+    headers = {
+        "X-GitHub-Event": "pull_request",
+        "X-Hub-Signature-256": _sign("s3cret", body),
+        "X-GitHub-Delivery": "72d3162e-cc78-11e3-81ab-4c9367dc0958",
+    }
+    first = client.post("/v1/webhooks/github", content=body, headers=headers).json()
+    second = client.post("/v1/webhooks/github", content=body, headers=headers).json()
+    assert first["job_id"] == second["job_id"]
+    assert first["deduplicated"] is False
+    assert second["deduplicated"] is True
+    assert len([j for j in client.get("/v1/jobs").json() if j["id"] == first["job_id"]]) == 1
