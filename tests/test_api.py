@@ -310,3 +310,17 @@ def test_webhook_redelivery_returns_same_job(client, monkeypatch, fake_github):
     assert first["deduplicated"] is False
     assert second["deduplicated"] is True
     assert len([j for j in client.get("/v1/jobs").json() if j["id"] == first["job_id"]]) == 1
+
+
+def test_github_review_missing_pr_is_404(client, monkeypatch):
+    import api.main
+    from tools.github.client import GitHubError
+
+    class MissingPR(FakeGitHub):
+        def get_pr_context(self, owner, repo, number):
+            raise GitHubError(404, f"Pull request {owner}/{repo}#{number} not found")
+
+    monkeypatch.setattr(api.main, "GitHubClient", MissingPR)
+    res = client.post("/v1/review/github/acme/widgets/999")
+    assert res.status_code == 404
+    assert "acme/widgets#999" in res.json()["detail"]

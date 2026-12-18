@@ -1,5 +1,8 @@
 """GitHub PR → ReviewRequest mapping and PR comment formatting."""
 
+import pytest
+from github import BadCredentialsException, RateLimitExceededException, UnknownObjectException
+
 from schemas.models import (
     AgentRole,
     Finding,
@@ -234,3 +237,27 @@ def test_upsert_comment_creates_when_login_unknown(monkeypatch):
     client.upsert_comment("acme", "widgets", 1, f"{COMMENT_MARKER}\nnew", COMMENT_MARKER)
     assert ours.edited_to is None
     assert len(created) == 1
+
+
+@pytest.mark.parametrize(
+    ("exc", "status", "phrase"),
+    [
+        (UnknownObjectException(404, {"message": "Not Found"}), 404, "not found"),
+        (BadCredentialsException(401, {"message": "Bad credentials"}), 502, "GITHUB_TOKEN"),
+        (RateLimitExceededException(403, {"message": "API rate limit exceeded"}), 503, "rate limit"),
+    ],
+)
+def test_github_errors_are_classified(monkeypatch, exc, status, phrase):
+    from tools.github.client import GitHubClient, GitHubError
+
+    client = GitHubClient(token="t")
+
+    def boom(*_a):
+        raise exc
+
+    monkeypatch.setattr(client, "_pull", boom)
+    with pytest.raises(GitHubError) as info:
+        client.get_pr_context("acme", "widgets", 7)
+    assert info.value.http_status == status
+    assert phrase.lower() in str(info.value).lower()
+    assert "acme/widgets#7" in str(info.value)

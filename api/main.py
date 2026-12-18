@@ -26,7 +26,7 @@ from schemas.models import (
     ReviewResult,
     WebhookAccepted,
 )
-from tools.github.client import GitHubClient
+from tools.github.client import GitHubClient, GitHubError
 from tools.github.pr_context import build_pr_review_request
 
 log = logging.getLogger(__name__)
@@ -130,6 +130,8 @@ def review_github_pr(
         raise HTTPException(status_code=503, detail="GITHUB_TOKEN not configured")
     try:
         req = build_pr_review_request(client, owner, repo, number, focus=focus or focus_body, model=model)
+    except GitHubError as e:
+        raise HTTPException(status_code=e.http_status, detail=str(e)) from e
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"GitHub error: {e}") from e
     return create_review(req)
