@@ -59,6 +59,30 @@ class GitHubClient:
         comment = self._pull(owner, repo, number).create_issue_comment(body)
         return comment.html_url
 
+    def _login(self) -> str | None:
+        """Login of the token's user; None when the token cannot read /user (e.g. some app tokens)."""
+        if not self._gh:
+            return None
+        try:
+            return self._gh.get_user().login
+        except Exception:  # noqa: BLE001 - treated as "unknown": we then never edit, only create
+            return None
+
+    def upsert_comment(self, owner: str, repo: str, number: int, body: str, marker: str) -> str:
+        """Edit this token's own comment that carries `marker`, or create one.
+
+        Only comments written by the same login are edited, so a marker copied into someone
+        else's comment can never make the bot overwrite it.
+        """
+        pr = self._pull(owner, repo, number)
+        login = self._login()
+        if login:
+            ours = [c for c in pr.get_issue_comments() if c.user and c.user.login == login and marker in (c.body or "")]
+            if ours:
+                ours[-1].edit(body)
+                return ours[-1].html_url
+        return pr.create_issue_comment(body).html_url
+
     def add_labels(self, owner: str, repo: str, number: int, labels: list[str]) -> None:
         if not self._gh:
             raise RuntimeError("GITHUB_TOKEN not set")

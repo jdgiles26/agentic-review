@@ -21,7 +21,7 @@ from typing import Any, Literal
 from graphs.review_graph import run_review
 from schemas.models import JobView, ReviewCategory
 from tools.github.client import GitHubClient
-from tools.github.pr_context import build_pr_review_request, format_review_comment
+from tools.github.pr_context import COMMENT_MARKER, build_pr_review_request, format_review_comment
 from tools.tracing import span
 
 log = logging.getLogger(__name__)
@@ -124,7 +124,7 @@ def _execute(job: Job) -> None:
     result = run_review(build_pr_review_request(client, owner, repo, number, focus=focus))
     job.result = result.model_dump(mode="json")
     if job.payload.get("post_comment"):
-        job.comment_url = client.post_comment(owner, repo, number, format_review_comment(result))
+        job.comment_url = client.upsert_comment(owner, repo, number, format_review_comment(result), COMMENT_MARKER)
 
 
 async def _worker_loop() -> None:

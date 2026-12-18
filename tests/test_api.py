@@ -43,6 +43,10 @@ class FakeGitHub:
         FakeGitHub.comments.append((owner, repo, number, body))
         return "https://github.com/acme/widgets/pull/7#issuecomment-1"
 
+    def upsert_comment(self, owner, repo, number, body, marker):
+        assert body.startswith(marker)
+        return self.post_comment(owner, repo, number, body)
+
 
 @pytest.fixture
 def client():
