@@ -7,7 +7,6 @@ import hmac
 import logging
 import os
 from contextlib import asynccontextmanager
-from typing import Any
 
 from fastapi import Body, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -15,15 +14,17 @@ from pydantic import ValidationError
 
 from agents.base import llm_available
 from api.jobs import enqueue_once, get_job, list_jobs, posting_enabled, start_queue, stop_queue
-from graphs.review_graph import run_review
+from graphs.review_graph import RUNNERS, run_review
 from memory.store import get_review, list_reviews
 from schemas.models import (
+    AgentRole,
     GitHubWebhookPayload,
     HealthResponse,
     JobView,
     ReviewCategory,
     ReviewRequest,
     ReviewResult,
+    ReviewSummary,
     WebhookAccepted,
 )
 from tools.github.client import GitHubClient, GitHubError
@@ -78,15 +79,7 @@ def health():
     return HealthResponse(
         status="ok",
         version=VERSION,
-        agents_ready=[
-            "supervisor",
-            "code_reviewer",
-            "security_specialist",
-            "architecture_reviewer",
-            "test_specialist",
-            "style_linter",
-            "pr_specialist",
-        ],
+        agents_ready=[AgentRole.SUPERVISOR.value, *(r.value for r in RUNNERS), AgentRole.PR_SPECIALIST.value],
         llm_configured=llm_available(),
         github_configured=GitHubClient().available,
     )
@@ -102,8 +95,8 @@ def create_review(req: ReviewRequest):
         raise HTTPException(status_code=500, detail=f"Review failed: {e}") from e
 
 
-@app.get("/v1/reviews")
-def read_reviews(limit: int = Query(20, ge=1, le=200)) -> list[dict[str, Any]]:
+@app.get("/v1/reviews", response_model=list[ReviewSummary])
+def read_reviews(limit: int = Query(20, ge=1, le=200)):
     return list_reviews(limit=limit)
 
 

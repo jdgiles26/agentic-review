@@ -324,3 +324,19 @@ def test_github_review_missing_pr_is_404(client, monkeypatch):
     res = client.post("/v1/review/github/acme/widgets/999")
     assert res.status_code == 404
     assert "acme/widgets#999" in res.json()["detail"]
+
+
+def test_health_agents_match_the_graph(client):
+    from graphs.review_graph import RUNNERS
+    from schemas.models import AgentRole
+
+    expected = [AgentRole.SUPERVISOR.value, *(r.value for r in RUNNERS), AgentRole.PR_SPECIALIST.value]
+    assert client.get("/health").json()["agents_ready"] == expected
+
+
+def test_review_history_is_typed_in_openapi(client):
+    spec = client.get("/openapi.json").json()
+    schema = spec["paths"]["/v1/reviews"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]
+    assert schema["items"]["$ref"].endswith("/ReviewSummary")
+    props = spec["components"]["schemas"]["ReviewSummary"]["properties"]
+    assert {"request_id", "created_at", "recommendation", "score", "summary", "findings"} <= set(props)
