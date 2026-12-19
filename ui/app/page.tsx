@@ -45,6 +45,15 @@ type ReviewResult = {
   cost_usd?: number | null;
 };
 
+type ReviewSummary = {
+  request_id: string;
+  created_at: number;
+  recommendation?: string | null;
+  score?: number | null;
+  summary?: string | null;
+  findings: number;
+};
+
 type Health = {
   status: string;
   version?: string;
@@ -90,6 +99,45 @@ export default function Home() {
   const [health, setHealth] = useState<Health | null>(null);
   const [healthError, setHealthError] = useState<string | null>(null);
   const [severityFilter, setSeverityFilter] = useState<string>("all");
+  const [recent, setRecent] = useState<ReviewSummary[]>([]);
+
+  async function loadRecent() {
+    try {
+      const res = await fetch(`${API}/v1/reviews?limit=8`);
+      if (res.ok) setRecent(await res.json());
+    } catch {
+      // history is a convenience; the console works without it
+    }
+  }
+
+  useEffect(() => {
+    loadRecent();
+  }, []);
+
+  async function openReview(id: string) {
+    setLoading(true);
+    setError(null);
+    setSeverityFilter("all");
+    try {
+      const res = await fetch(`${API}/v1/reviews/${encodeURIComponent(id)}`);
+      if (!res.ok) throw new Error(await errorText(res));
+      setResult(await res.json());
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Could not load review");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function loadDiffFile(file: File | undefined) {
+    if (!file) return;
+    try {
+      setDiff(await file.text());
+      setError(null);
+    } catch {
+      setError(`Could not read ${file.name}`);
+    }
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -140,6 +188,7 @@ export default function Home() {
       if (!res.ok) throw new Error(await errorText(res));
       const data: ReviewResult = await res.json();
       setResult(data);
+      loadRecent();
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Request failed");
     } finally {
@@ -201,7 +250,21 @@ export default function Home() {
             <>
               <div className="label-row">
                 <label htmlFor="diff">Unified diff</label>
-                <button type="button" className="ghost" onClick={() => setDiff(SAMPLE_DIFF)}>Load sample</button>
+                <div className="label-actions">
+                  <label className="ghost file-pick">
+                    Open file
+                    <input
+                      type="file"
+                      accept=".diff,.patch,.txt,text/x-diff,text/x-patch,text/plain"
+                      aria-label="Load diff from file"
+                      onChange={(e) => {
+                        loadDiffFile(e.target.files?.[0]);
+                        e.target.value = "";
+                      }}
+                    />
+                  </label>
+                  <button type="button" className="ghost" onClick={() => setDiff(SAMPLE_DIFF)}>Load sample</button>
+                </div>
               </div>
               <textarea id="diff" value={diff} onChange={(e) => setDiff(e.target.value)} rows={16} placeholder={"--- a/src/main.py\n+++ b/src/main.py"} />
             </>
@@ -286,6 +349,27 @@ export default function Home() {
           )}
         </section>
       </div>
+      <section className="panel history" aria-labelledby="recent-heading">
+        <h2 id="recent-heading">Recent reviews</h2>
+        {recent.length === 0 ? (
+          <p className="muted">Reviews you run appear here and can be reopened.</p>
+        ) : (
+          <ul className="recent">
+            {recent.map((r) => (
+              <li key={r.request_id}>
+                <button type="button" className="recent-item" onClick={() => openReview(r.request_id)}>
+                  <span className={`rec rec-${r.recommendation ?? "none"}`}>{r.recommendation ?? "—"}</span>
+                  <span className="cat">
+                    {r.findings} finding{r.findings === 1 ? "" : "s"} · score {r.score ?? "—"} ·{" "}
+                    {new Date(r.created_at * 1000).toLocaleString()}
+                  </span>
+                  <span className="recent-summary">{r.summary}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
       <footer className="foot">API <code>{API}/docs</code> · CLI <code>review diff file.patch</code></footer>
       <style jsx>{`
         .shell { max-width: 1180px; margin: 0 auto; padding: 24px 20px 48px; }
@@ -299,7 +383,19 @@ export default function Home() {
         .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
         .tab { background: var(--bg-soft); border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; color: var(--muted); }
         .tab.on { color: var(--bg); background: var(--accent); border-color: var(--accent); font-weight: 600; }
-        .label-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+        .label-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+        .label-actions { display: flex; gap: 8px; }
+        .file-pick { position: relative; display: inline-block; margin: 0; font-weight: 400; cursor: pointer; }
+        .file-pick input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; padding: 0; border: 0; }
+        .file-pick:focus-within { outline: 2px solid var(--accent-2); outline-offset: 2px; }
+        .history { min-height: 0; margin-top: 16px; }
+        .muted { color: var(--muted); margin: 8px 0 0; font-size: 14px; }
+        .recent { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 6px; }
+        .recent-item { width: 100%; text-align: left; display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; align-items: center; background: var(--bg-soft); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; color: var(--text); }
+        .recent-item:hover { border-color: var(--accent-2); }
+        .recent-summary { grid-column: 1 / -1; font-size: 13px; color: #d5dbe6; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .rec { font-size: 11px; font-weight: 700; text-transform: uppercase; padding: 2px 6px; border-radius: 4px; color: #0b0d12; background: #94a3b8; }
+        .rec-approve { background: var(--ok); } .rec-comment { background: #fbbf24; } .rec-request_changes { background: #f87171; }
         textarea { font-family: ui-monospace, monospace; font-size: 13px; min-height: 280px; resize: vertical; }
         .pr-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 96px); gap: 12px; }
         @media (max-width: 600px) { .pr-grid { grid-template-columns: 1fr; } }
