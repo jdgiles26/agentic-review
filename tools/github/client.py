@@ -33,9 +33,9 @@ def _translate(what: str) -> Iterator[None]:
     except UnknownObjectException as e:
         raise GitHubError(404, f"{what} not found (or GITHUB_TOKEN cannot see it)") from e
     except BadCredentialsException as e:
-        raise GitHubError(502, f"GitHub rejected GITHUB_TOKEN while reading {what}") from e
+        raise GitHubError(502, f"GitHub rejected GITHUB_TOKEN ({what})") from e
     except RateLimitExceededException as e:
-        raise GitHubError(503, f"GitHub API rate limit exceeded while reading {what}; retry later") from e
+        raise GitHubError(503, f"GitHub API rate limit exceeded ({what}); retry later") from e
     except GithubException as e:
         raise GitHubError(502, f"GitHub error {e.status} for {what}: {e.data}") from e
 

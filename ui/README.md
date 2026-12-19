@@ -5,7 +5,8 @@ Next.js app for `agentic-review`.
 ## Capabilities
 
 - Dark console layout with live `/health` polling (shows whether an LLM and GitHub are configured).
-- Paste a unified diff or review a GitHub PR.
+- Paste a unified diff, open a `.diff`/`.patch` file, or review a GitHub PR.
+- Recent reviews panel: reopen any stored review.
 - Findings show severity, category, confidence, and `file:line`; filter by severity.
 - Shows the agents that ran (as chips), PR hygiene actions, and a warning when a review is partial.
 - GitHub mode explains the endpoint and whether the API has `GITHUB_TOKEN` configured.
