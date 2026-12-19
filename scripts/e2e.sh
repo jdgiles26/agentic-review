@@ -16,12 +16,19 @@ API_PID=$!
 (cd ui && exec env NEXT_TELEMETRY_DISABLED=1 node node_modules/next/dist/bin/next start -p "$UI_PORT" >"$WORK/ui.log" 2>&1) &
 UI_PID=$!
 
+ready=0
 for _ in $(seq 1 120); do
   if curl -sf "http://localhost:$API_PORT/health" >/dev/null && curl -sf "http://localhost:$UI_PORT" >/dev/null; then
+    ready=1
     break
   fi
   sleep 0.5
 done
+if [ "$ready" != 1 ]; then
+  echo "API or UI did not become ready within 60s (did you run 'npm run build' in ui/?)"
+  echo "--- api log"; tail -20 "$WORK/api.log"; echo "--- ui log"; tail -20 "$WORK/ui.log"
+  exit 1
+fi
 
 E2E_UI_URL="http://localhost:$UI_PORT" python -m pytest tests/e2e -q ${PYTEST_ARGS:-} || {
   status=$?

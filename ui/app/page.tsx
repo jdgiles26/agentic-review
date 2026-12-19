@@ -117,6 +117,7 @@ export default function Home() {
   async function openReview(id: string) {
     setLoading(true);
     setError(null);
+    setResult(null);
     setSeverityFilter("all");
     try {
       const res = await fetch(`${API}/v1/reviews/${encodeURIComponent(id)}`);

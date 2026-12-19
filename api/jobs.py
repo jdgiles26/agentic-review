@@ -124,11 +124,13 @@ def enqueue_once(
 ) -> tuple[Job, bool]:
     """Enqueue unless the work is already queued. Returns (job, created).
 
-    - A delivery id seen before returns the job it created (webhook redelivery).
+    - A delivery id seen before returns the job it created (webhook redelivery), unless
+      that job failed: redelivery is GitHub's retry path, so a failed job is retried.
     - A job with the same `dedupe_key` that is still queued is reused: it fetches the PR
       when it starts, so it reviews the newest head anyway.
     """
-    if delivery_id and (seen := _jobs.get(_deliveries.get(delivery_id, ""))):
+    seen = _jobs.get(_deliveries.get(delivery_id, "")) if delivery_id else None
+    if seen and seen.status != "failed":
         return seen, False
     if dedupe_key:
         for existing in reversed(_jobs.values()):

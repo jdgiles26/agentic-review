@@ -332,6 +332,16 @@ def test_health_agents_match_the_graph(client):
 
     expected = [AgentRole.SUPERVISOR.value, *(r.value for r in RUNNERS), AgentRole.PR_SPECIALIST.value]
     assert client.get("/health").json()["agents_ready"] == expected
+    # Pin the literal list too, so dropping a runner from the graph cannot pass silently.
+    assert expected == [
+        "supervisor",
+        "code_reviewer",
+        "security_specialist",
+        "architecture_reviewer",
+        "test_specialist",
+        "style_linter",
+        "pr_specialist",
+    ]
 
 
 def test_review_history_is_typed_in_openapi(client):
@@ -340,3 +350,24 @@ def test_review_history_is_typed_in_openapi(client):
     assert schema["items"]["$ref"].endswith("/ReviewSummary")
     props = spec["components"]["schemas"]["ReviewSummary"]["properties"]
     assert {"request_id", "created_at", "recommendation", "score", "summary", "findings"} <= set(props)
+
+
+def test_redelivery_of_a_failed_job_retries():
+    """GitHub redelivery is the retry path: a failed job must not swallow it."""
+    import asyncio
+
+    async def scenario():
+        jobs.reset()
+        jobs._queue = asyncio.Queue(maxsize=10)
+        try:
+            first, _ = jobs.enqueue_once("github_pr_review", {}, dedupe_key="a/b#1", delivery_id="d-9")
+            first.status = "failed"
+            retry, created = jobs.enqueue_once("github_pr_review", {}, dedupe_key="a/b#1", delivery_id="d-9")
+            assert created and retry.id != first.id
+            again, created2 = jobs.enqueue_once("github_pr_review", {}, delivery_id="d-9")
+            assert not created2 and again.id == retry.id  # the delivery now points at the retry
+        finally:
+            jobs._queue = None
+            jobs.reset()
+
+    asyncio.run(scenario())
