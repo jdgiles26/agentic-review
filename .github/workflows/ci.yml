@@ -27,7 +27,7 @@ jobs:
           ruff check .
           ruff format --check .
       - name: Test
-        run: pytest --cov --cov-report=term-missing -q
+        run: pytest --cov --cov-report=term-missing --cov-fail-under=90 -q
 
   ui:
     runs-on: ubuntu-latest
@@ -45,3 +45,44 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Typecheck and build
         run: npm run build
+
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Install
+        run: |
+          pip install -e ".[dev,e2e]"
+          python -m playwright install --with-deps chromium
+          npm --prefix ui ci --no-audit --no-fund
+      - name: Build UI
+        run: npm --prefix ui run build
+      - name: Browser tests
+        run: scripts/e2e.sh
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t agentic-review:ci .
+      - name: Smoke test
+        run: |
+          docker run -d --name api -p 8000:8000 agentic-review:ci
+          for _ in $(seq 1 60); do curl -sf localhost:8000/health && break; sleep 1; done
+          curl -sf localhost:8000/health
+          curl -sf -X POST localhost:8000/v1/review -H 'content-type: application/json' \
+            -d '{"diff":"+x = eval(y)\n"}' | grep -q "Dynamic code execution"
+          test "$(docker exec api id -un)" = app
+      - name: Logs on failure
+        if: failure()
+        run: docker logs api || true

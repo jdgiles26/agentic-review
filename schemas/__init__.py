@@ -11,6 +11,7 @@ from schemas.models import (
     ReviewCategory,
     ReviewRequest,
     ReviewResult,
+    ReviewSummary,
     Severity,
     WebhookAccepted,
 )
@@ -26,6 +27,7 @@ __all__ = [
     "ReviewCategory",
     "ReviewRequest",
     "ReviewResult",
+    "ReviewSummary",
     "Severity",
     "WebhookAccepted",
 ]

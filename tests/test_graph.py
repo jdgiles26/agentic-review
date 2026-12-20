@@ -141,3 +141,10 @@ def test_verdict_uses_all_findings_not_the_capped_list():
     assert len(out["final_findings"]) == 2
     assert out["recommendation"] == "request_changes"
     assert "4 findings" in out["summary"]
+
+
+def test_summary_pluralizes_findings():
+    from graphs.review_graph import _synthesize_node
+
+    assert "1 finding (" in _synthesize_node(_state([_f("high", 0.8)]))["summary"]
+    assert "0 findings (" in _synthesize_node(_state([]))["summary"]

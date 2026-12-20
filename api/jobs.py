@@ -2,7 +2,9 @@
 
 Jobs live in memory and are lost on restart. The pending queue holds at most
 REVIEW_MAX_JOBS jobs (default 500); further webhooks get 503 and the oldest
-finished jobs are pruned, so a busy webhook cannot grow memory without limit. Posting results back to GitHub is an
+finished jobs are pruned, so a busy webhook cannot grow memory without limit.
+Redelivered webhooks (same X-GitHub-Delivery) and new events for a PR whose job
+is still queued reuse the existing job. Posting results back to GitHub is an
 outward-facing action and is gated behind REVIEW_POST_COMMENTS=true.
 """
 
@@ -21,7 +23,7 @@ from typing import Any, Literal
 from graphs.review_graph import run_review
 from schemas.models import JobView, ReviewCategory
 from tools.github.client import GitHubClient
-from tools.github.pr_context import build_pr_review_request, format_review_comment
+from tools.github.pr_context import COMMENT_MARKER, build_pr_review_request, format_review_comment
 from tools.tracing import span
 
 log = logging.getLogger(__name__)
@@ -35,6 +37,7 @@ class Job:
     id: str
     kind: str
     payload: dict[str, Any]
+    dedupe_key: str | None = None
     status: JobStatus = "queued"
     created_at: float = field(default_factory=time.time)
     started_at: float | None = None
@@ -58,6 +61,7 @@ class Job:
 
 
 _jobs: OrderedDict[str, Job] = OrderedDict()
+_deliveries: OrderedDict[str, str] = OrderedDict()  # X-GitHub-Delivery id -> job id
 _queue: asyncio.Queue[str] | None = None
 _worker: asyncio.Task | None = None
 
@@ -97,6 +101,7 @@ def _register(job: Job) -> None:
 
 def reset() -> None:
     _jobs.clear()
+    _deliveries.clear()
 
 
 def enqueue(kind: str, payload: dict[str, Any]) -> Job:
@@ -109,6 +114,41 @@ def enqueue(kind: str, payload: dict[str, Any]) -> Job:
         raise RuntimeError("Job queue is full, try again later") from exc
     _register(job)
     return job
+
+
+def enqueue_once(
+    kind: str,
+    payload: dict[str, Any],
+    dedupe_key: str | None = None,
+    delivery_id: str | None = None,
+) -> tuple[Job, bool]:
+    """Enqueue unless the work is already queued. Returns (job, created).
+
+    - A delivery id seen before returns the job it created (webhook redelivery), unless
+      that job failed: redelivery is GitHub's retry path, so a failed job is retried.
+    - A job with the same `dedupe_key` that is still queued is reused: it fetches the PR
+      when it starts, so it reviews the newest head anyway.
+    """
+    seen = _jobs.get(_deliveries.get(delivery_id, "")) if delivery_id else None
+    if seen and seen.status != "failed":
+        return seen, False
+    if dedupe_key:
+        for existing in reversed(_jobs.values()):
+            if existing.dedupe_key == dedupe_key and existing.status == "queued":
+                _remember_delivery(delivery_id, existing.id)
+                return existing, False
+    job = enqueue(kind, payload)
+    job.dedupe_key = dedupe_key
+    _remember_delivery(delivery_id, job.id)
+    return job, True
+
+
+def _remember_delivery(delivery_id: str | None, job_id: str) -> None:
+    if not delivery_id:
+        return
+    _deliveries[delivery_id] = job_id
+    while len(_deliveries) > max_jobs():
+        _deliveries.popitem(last=False)
 
 
 def _execute(job: Job) -> None:
@@ -124,7 +164,7 @@ def _execute(job: Job) -> None:
     result = run_review(build_pr_review_request(client, owner, repo, number, focus=focus))
     job.result = result.model_dump(mode="json")
     if job.payload.get("post_comment"):
-        job.comment_url = client.post_comment(owner, repo, number, format_review_comment(result))
+        job.comment_url = client.upsert_comment(owner, repo, number, format_review_comment(result), COMMENT_MARKER)
 
 
 async def _worker_loop() -> None:

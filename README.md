@@ -66,7 +66,8 @@ cd ui && npm ci
 NEXT_PUBLIC_API_URL=http://localhost:8000 npm run dev
 ```
 
-The console polls `/health`, reviews pasted diffs or GitHub PRs, and filters findings by severity.
+The console polls `/health`, reviews pasted diffs, uploaded `.diff`/`.patch` files or GitHub PRs,
+filters findings by severity, and lists recent reviews so any past result can be reopened.
 
 CLI:
 
@@ -112,6 +113,11 @@ curl -X POST 'http://localhost:8000/v1/review/github/owner/repo/123?focus=securi
 - Webhooks are verified with `X-Hub-Signature-256` against `GITHUB_WEBHOOK_SECRET`.
   With no secret configured they are refused, unless `ALLOW_UNSIGNED_WEBHOOKS=true` (local testing only).
 - Posting a review comment back to GitHub is opt-in: set `REVIEW_POST_COMMENTS=true`.
+  The bot keeps one comment per PR and edits it on later pushes (only its own comment, matched by
+  login and a hidden marker). Mentions in PR- or model-derived text are neutralised so the comment never pings anyone.
+- Redelivered webhooks (same `X-GitHub-Delivery`) and new pushes to a PR whose review is still queued
+  reuse the existing job (`"deduplicated": true` in the response).
+- GitHub failures map to clear statuses: PR not found → 404, rejected token → 502, rate limit → 503.
 - `CORS_ORIGINS=*` disables credentialed CORS. List explicit origins in production.
 - The job queue is in-process and in-memory, bounded by `REVIEW_MAX_JOBS` (default 500); jobs are lost on restart.
 
@@ -119,9 +125,17 @@ curl -X POST 'http://localhost:8000/v1/review/github/owner/repo/123?focus=securi
 
 ```bash
 ruff check . && ruff format --check .
-pytest --cov
-cd ui && npm run build
+pytest --cov --cov-fail-under=90          # offline unit/API/CLI tests
+(cd ui && npm ci && npm run build)
+
+# Browser end-to-end tests (API + built UI + Playwright/Chromium)
+pip install -e ".[e2e]" && python -m playwright install chromium
+scripts/e2e.sh
 ```
+
+CI runs lint and tests on Python 3.11–3.13 (90% coverage floor), the UI build, the browser
+e2e suite, and a Docker build with a smoke test. Dependabot opens weekly grouped updates for
+pip, npm, GitHub Actions and the Docker base image.
 
 ## Docker
 
@@ -142,7 +156,8 @@ api/        FastAPI app and background job queue
 cli/        Typer CLI (`review`)
 memory/     SQLite review history and checkpoints
 ui/         Next.js review console
-tests/      offline pytest suite
+tests/      offline pytest suite (tests/e2e: browser tests)
+scripts/    e2e runner
 ```
 
 ## License

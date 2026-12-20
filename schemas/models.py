@@ -122,6 +122,17 @@ class GitHubWebhookPayload(BaseModel):
     sender: dict[str, Any] | None = None
 
 
+class ReviewSummary(BaseModel):
+    """One row of the stored review history."""
+
+    request_id: str
+    created_at: float
+    recommendation: Literal["approve", "request_changes", "comment"] | None = None
+    score: float | None = None
+    summary: str | None = None
+    findings: int = 0
+
+
 class HealthResponse(BaseModel):
     status: str = "ok"
     version: str
@@ -149,3 +160,4 @@ class WebhookAccepted(BaseModel):
     job_id: str
     pr: int
     repo: str
+    deduplicated: bool = False  # True when an already-queued job or a redelivery was reused

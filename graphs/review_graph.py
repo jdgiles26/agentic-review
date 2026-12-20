@@ -200,7 +200,8 @@ def _synthesize_node(state: ReviewState) -> dict[str, Any]:
     n_high = sum(1 for f in every if f.get("severity") == "high")
     shown = f", showing {len(ranked)}" if len(ranked) < len(every) else ""
     summary = state.get("pr_summary") or (
-        f"Review complete. {len(every)} findings ({n_critical} critical, {n_high} high{shown})."
+        f"Review complete. {len(every)} finding{'' if len(every) == 1 else 's'} "
+        f"({n_critical} critical, {n_high} high{shown})."
     )
     errors = state.get("errors") or []
     if errors:

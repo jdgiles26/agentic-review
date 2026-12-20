@@ -7,26 +7,27 @@ import hmac
 import logging
 import os
 from contextlib import asynccontextmanager
-from typing import Any
 
 from fastapi import Body, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import ValidationError
 
 from agents.base import llm_available
-from api.jobs import enqueue, get_job, list_jobs, posting_enabled, start_queue, stop_queue
-from graphs.review_graph import run_review
+from api.jobs import enqueue_once, get_job, list_jobs, posting_enabled, start_queue, stop_queue
+from graphs.review_graph import RUNNERS, run_review
 from memory.store import get_review, list_reviews
 from schemas.models import (
+    AgentRole,
     GitHubWebhookPayload,
     HealthResponse,
     JobView,
     ReviewCategory,
     ReviewRequest,
     ReviewResult,
+    ReviewSummary,
     WebhookAccepted,
 )
-from tools.github.client import GitHubClient
+from tools.github.client import GitHubClient, GitHubError
 from tools.github.pr_context import build_pr_review_request
 
 log = logging.getLogger(__name__)
@@ -78,15 +79,7 @@ def health():
     return HealthResponse(
         status="ok",
         version=VERSION,
-        agents_ready=[
-            "supervisor",
-            "code_reviewer",
-            "security_specialist",
-            "architecture_reviewer",
-            "test_specialist",
-            "style_linter",
-            "pr_specialist",
-        ],
+        agents_ready=[AgentRole.SUPERVISOR.value, *(r.value for r in RUNNERS), AgentRole.PR_SPECIALIST.value],
         llm_configured=llm_available(),
         github_configured=GitHubClient().available,
     )
@@ -102,8 +95,8 @@ def create_review(req: ReviewRequest):
         raise HTTPException(status_code=500, detail=f"Review failed: {e}") from e
 
 
-@app.get("/v1/reviews")
-def read_reviews(limit: int = Query(20, ge=1, le=200)) -> list[dict[str, Any]]:
+@app.get("/v1/reviews", response_model=list[ReviewSummary])
+def read_reviews(limit: int = Query(20, ge=1, le=200)):
     return list_reviews(limit=limit)
 
 
@@ -130,6 +123,8 @@ def review_github_pr(
         raise HTTPException(status_code=503, detail="GITHUB_TOKEN not configured")
     try:
         req = build_pr_review_request(client, owner, repo, number, focus=focus or focus_body, model=model)
+    except GitHubError as e:
+        raise HTTPException(status_code=e.http_status, detail=str(e)) from e
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"GitHub error: {e}") from e
     return create_review(req)
@@ -162,6 +157,7 @@ async def github_webhook(
     request: Request,
     x_github_event: str | None = Header(None),
     x_hub_signature_256: str | None = Header(None),
+    x_github_delivery: str | None = Header(None),
 ):
     """Receive GitHub pull_request events and queue a background review."""
     body = await request.body()
@@ -191,13 +187,15 @@ async def github_webhook(
         raise HTTPException(status_code=400, detail="PR number missing")
 
     try:
-        job = enqueue(
+        job, created = enqueue_once(
             "github_pr_review",
             {"owner": owner, "repo": repo, "number": number, "post_comment": posting_enabled()},
+            dedupe_key=f"{full_name}#{number}",
+            delivery_id=x_github_delivery,
         )
     except RuntimeError as e:
         raise HTTPException(status_code=503, detail=str(e)) from e
-    return WebhookAccepted(job_id=job.id, pr=number, repo=full_name)
+    return WebhookAccepted(job_id=job.id, pr=number, repo=full_name, deduplicated=not created)
 
 
 @app.get("/v1/jobs/{job_id}", response_model=JobView)
